@@ -1260,6 +1260,43 @@ URL with parentheses: [link](https://example.com/path_(with)_parens).
 }
 
 #[test]
+fn markdown_render_pipe_table_as_aligned_columns() {
+    let md = r#"| Field | Value |
+|---|---|
+| IRS rule | Must be true, current, and compliant |
+| Proof | source note / asset manifest |
+| Placement | required before generation |
+"#;
+
+    let text = render_markdown_text(md);
+    let rendered = plain_lines(&text);
+    assert_eq!(
+        rendered,
+        vec![
+            "Field      Value",
+            "-----      -----",
+            "IRS rule   Must be true, current, and compliant",
+            "Proof      source note / asset manifest",
+            "Placement  required before generation",
+        ]
+    );
+}
+
+#[test]
+fn markdown_render_pipe_table_inside_fenced_block_stays_verbatim() {
+    let md = r#"```markdown
+| Field | Value |
+|---|---|
+| A | B |
+```"#;
+    let text = render_markdown_text(md);
+    assert_eq!(
+        plain_lines(&text),
+        vec!["| Field | Value |", "|---|---|", "| A | B |",]
+    );
+}
+
+#[test]
 fn ordered_item_with_code_block_and_nested_bullet() {
     let md = "1. **item 1**\n\n2. **item 2**\n   ```\n   code\n   ```\n   - `PROCESS_START` (a `OnceLock<Instant>`) keeps the start time for the entire process.\n";
     let text = render_markdown_text(md);

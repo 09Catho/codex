@@ -106,12 +106,194 @@ pub(crate) fn render_markdown_text_with_width_and_cwd(
     width: Option<usize>,
     cwd: Option<&Path>,
 ) -> Text<'static> {
+    let input = preprocess_strict_pipe_tables(input);
     let mut options = Options::empty();
     options.insert(Options::ENABLE_STRIKETHROUGH);
-    let parser = Parser::new_ext(input, options);
+    let parser = Parser::new_ext(&input, options);
     let mut w = Writer::new(parser, width, cwd);
     w.run();
     w.text
+}
+
+fn preprocess_strict_pipe_tables(input: &str) -> String {
+    let lines: Vec<&str> = input.lines().collect();
+    let mut rendered: Vec<String> = Vec::with_capacity(lines.len());
+    let mut index = 0usize;
+    let mut in_fence: Option<char> = None;
+
+    while index < lines.len() {
+        let line = lines[index];
+        let trimmed = line.trim_start();
+
+        if let Some((marker, run_len)) = fenced_marker_prefix(trimmed) {
+            match in_fence {
+                Some(active) if active == marker && run_len >= 3 => in_fence = None,
+                None => in_fence = Some(marker),
+                _ => {}
+            }
+            rendered.push(line.to_string());
+            index += 1;
+            continue;
+        }
+
+        if in_fence.is_some() || index + 1 >= lines.len() {
+            rendered.push(line.to_string());
+            index += 1;
+            continue;
+        }
+
+        let header_cells = parse_strict_pipe_row(line);
+        let divider_cells = parse_divider_row(lines[index + 1]);
+
+        let Some(header_cells) = header_cells else {
+            rendered.push(line.to_string());
+            index += 1;
+            continue;
+        };
+        let Some(divider_cells) = divider_cells else {
+            rendered.push(line.to_string());
+            index += 1;
+            continue;
+        };
+        if header_cells.len() != divider_cells.len() {
+            rendered.push(line.to_string());
+            index += 1;
+            continue;
+        }
+
+        let mut rows: Vec<Vec<String>> = vec![header_cells];
+        let mut table_end = index + 2;
+        while table_end < lines.len() {
+            let Some(row_cells) = parse_strict_pipe_row(lines[table_end]) else {
+                break;
+            };
+            if row_cells.len() != rows[0].len() {
+                break;
+            }
+            rows.push(row_cells);
+            table_end += 1;
+        }
+
+        if rows.len() < 2 {
+            rendered.push(line.to_string());
+            index += 1;
+            continue;
+        }
+
+        let col_count = rows[0].len();
+        let mut widths = vec![0usize; col_count];
+        for row in &rows {
+            for (col, cell) in row.iter().enumerate() {
+                widths[col] = widths[col].max(cell.chars().count());
+            }
+        }
+
+        rendered.push(render_table_row(&rows[0], &widths));
+        rendered.push(
+            widths
+                .iter()
+                .map(|w| "-".repeat(*w))
+                .collect::<Vec<_>>()
+                .join("  "),
+        );
+        for row in rows.iter().skip(1) {
+            rendered.push(render_table_row(row, &widths));
+        }
+
+        index = table_end;
+    }
+
+    let mut out = rendered.join("\n");
+    if input.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+fn render_table_row(cells: &[String], widths: &[usize]) -> String {
+    let last = cells.len().saturating_sub(1);
+    cells
+        .iter()
+        .zip(widths.iter())
+        .enumerate()
+        .map(|(idx, (cell, width))| {
+            if idx == last {
+                cell.clone()
+            } else {
+                format!("{cell:<width$}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("  ")
+}
+
+fn parse_strict_pipe_row(line: &str) -> Option<Vec<String>> {
+    let trimmed = line.trim();
+    if !(trimmed.starts_with('|') && trimmed.ends_with('|')) {
+        return None;
+    }
+    let row = trimmed.strip_prefix('|')?.strip_suffix('|')?;
+    let cells = split_pipe_cells(row)
+        .into_iter()
+        .map(|cell| cell.trim().replace("\\|", "|"))
+        .collect::<Vec<_>>();
+    if cells.is_empty() {
+        return None;
+    }
+    Some(cells)
+}
+
+fn parse_divider_row(line: &str) -> Option<Vec<String>> {
+    let cells = parse_strict_pipe_row(line)?;
+    if cells.iter().all(|cell| is_divider_cell(cell)) {
+        Some(cells)
+    } else {
+        None
+    }
+}
+
+fn is_divider_cell(cell: &str) -> bool {
+    let trimmed = cell.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let core = trimmed.trim_start_matches(':').trim_end_matches(':');
+    core.len() >= 3 && core.chars().all(|ch| ch == '-')
+}
+
+fn split_pipe_cells(row: &str) -> Vec<String> {
+    let mut cells = Vec::new();
+    let mut current = String::new();
+    let mut escaped = false;
+    for ch in row.chars() {
+        if escaped {
+            current.push(ch);
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' => {
+                current.push(ch);
+                escaped = true;
+            }
+            '|' => {
+                cells.push(current);
+                current = String::new();
+            }
+            _ => current.push(ch),
+        }
+    }
+    cells.push(current);
+    cells
+}
+
+fn fenced_marker_prefix(trimmed_line: &str) -> Option<(char, usize)> {
+    let marker = trimmed_line.chars().next()?;
+    if marker != '`' && marker != '~' {
+        return None;
+    }
+    let count = trimmed_line.chars().take_while(|ch| *ch == marker).count();
+    (count >= 3).then_some((marker, count))
 }
 
 #[derive(Clone, Debug)]
