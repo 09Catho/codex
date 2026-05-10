@@ -3830,8 +3830,7 @@ mod tests {
             cwd: test_path_buf("/tmp/project").abs(),
             instruction_source_paths: Vec::new(),
             reasoning_effort: None,
-            history_log_id: 0,
-            history_entry_count: 0,
+            message_history: None,
             network_proxy: None,
             rollout_path: Some(PathBuf::new()),
         }
@@ -5688,6 +5687,22 @@ mod tests {
         assert!(
             lines_32.len() > lines_80.len(),
             "narrower width should produce more wrapped lines: {lines_32:?}",
+        );
+    }
+
+    #[test]
+    fn agent_markdown_cell_does_not_split_words_after_inline_markdown() {
+        let source = "This paragraph is intentionally long so you can inspect soft wrapping behavior while also checking inline formatting like **bold text**, *italic text*, ***bold italic text***, `inline code`, ~~strikethrough~~, a [link to example.com](https://example.com), and a literal path like [README.md](/Users/felipe.coury/code/codex.fcoury-worktrees/README.md) without introducing manual line breaks.\n";
+        let cell = AgentMarkdownCell::new(source.to_string(), &test_cwd());
+
+        let lines = render_lines(&cell.display_lines(/*width*/ 190));
+        assert!(
+            lines[0].ends_with("inline code,"),
+            "expected wrapping to stop before 'strikethrough': {lines:?}",
+        );
+        assert!(
+            lines[1].starts_with("  strikethrough,"),
+            "expected the next line to resume with the full word: {lines:?}",
         );
     }
 
